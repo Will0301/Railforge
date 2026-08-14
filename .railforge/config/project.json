@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "scope": {
+    "always_allowed": [
+      ".railforge/discoveries/"
+    ]
+  },
+  "git": {
+    "require_done_before_push": true
+  }
+}

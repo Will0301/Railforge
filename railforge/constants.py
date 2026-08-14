@@ -1,0 +1,113 @@
+"""Static workflow constants."""
+
+STATES = (
+    "IDLE",
+    "REQUIREMENTS_PENDING",
+    "REQUIREMENTS_VALIDATED",
+    "PLANNING",
+    "PLAN_READY",
+    "TASK_GRAPH_READY",
+    "BIDDING",
+    "BID_APPROVED",
+    "IMPLEMENTING",
+    "VALIDATING",
+    "VALIDATION_FAILED",
+    "REVIEWING",
+    "REVIEW_FAILED",
+    "TASK_COMPLETED",
+    "READY_TO_COMMIT",
+    "COMMITTED",
+    "DONE",
+    "BLOCKED",
+)
+
+TRANSITIONS = {
+    "IDLE": ["REQUIREMENTS_PENDING"],
+    "REQUIREMENTS_PENDING": ["REQUIREMENTS_VALIDATED", "BLOCKED"],
+    "REQUIREMENTS_VALIDATED": ["PLANNING"],
+    "PLANNING": ["PLAN_READY", "BLOCKED"],
+    "PLAN_READY": ["TASK_GRAPH_READY"],
+    "TASK_GRAPH_READY": ["BIDDING"],
+    "BIDDING": ["BID_APPROVED", "BLOCKED"],
+    "BID_APPROVED": ["IMPLEMENTING"],
+    "IMPLEMENTING": ["VALIDATING", "BLOCKED"],
+    "VALIDATING": ["REVIEWING", "VALIDATION_FAILED"],
+    "VALIDATION_FAILED": ["BIDDING", "BLOCKED"],
+    "REVIEWING": ["TASK_COMPLETED", "REVIEW_FAILED"],
+    "REVIEW_FAILED": ["BIDDING", "BLOCKED"],
+    "TASK_COMPLETED": ["BIDDING", "READY_TO_COMMIT"],
+    "READY_TO_COMMIT": ["COMMITTED"],
+    "COMMITTED": ["DONE"],
+    "DONE": [],
+    "BLOCKED": [],
+}
+
+TASK_STATUSES = {"pending", "completed"}
+RISK_LEVELS = {"low", "medium", "high"}
+REVIEW_DECISIONS = {"approved", "rejected"}
+IGNORED_SCOPE_PREFIXES = (
+    ".railforge/runtime/",
+    ".railforge/requirements/",
+    ".railforge/cards/",
+    ".railforge/bids/",
+    ".railforge/config/",
+)
+
+REQUIREMENT_STATES = {
+    "REQUIREMENTS_PENDING",
+    "REQUIREMENTS_VALIDATED",
+    "PLANNING",
+    "PLAN_READY",
+    "TASK_GRAPH_READY",
+    "BIDDING",
+    "BID_APPROVED",
+    "IMPLEMENTING",
+    "VALIDATING",
+    "VALIDATION_FAILED",
+    "REVIEWING",
+    "REVIEW_FAILED",
+    "TASK_COMPLETED",
+    "READY_TO_COMMIT",
+    "COMMITTED",
+    "DONE",
+    "BLOCKED",
+}
+
+CARD_STATES = {
+    "PLANNING",
+    "PLAN_READY",
+    "TASK_GRAPH_READY",
+    "BIDDING",
+    "BID_APPROVED",
+    "IMPLEMENTING",
+    "VALIDATING",
+    "VALIDATION_FAILED",
+    "REVIEWING",
+    "REVIEW_FAILED",
+    "TASK_COMPLETED",
+    "READY_TO_COMMIT",
+    "COMMITTED",
+    "DONE",
+    "BLOCKED",
+}
+
+ACTIVE_TASK_STATES = {
+    "BIDDING",
+    "BID_APPROVED",
+    "IMPLEMENTING",
+    "VALIDATING",
+    "VALIDATION_FAILED",
+    "REVIEWING",
+    "REVIEW_FAILED",
+    "TASK_COMPLETED",
+}
+
+BID_REQUIRED_STATES = {
+    "BID_APPROVED",
+    "IMPLEMENTING",
+    "VALIDATING",
+    "VALIDATION_FAILED",
+    "REVIEWING",
+    "REVIEW_FAILED",
+    "TASK_COMPLETED",
+}

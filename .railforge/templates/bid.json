@@ -1,0 +1,9 @@
+{
+  "task": "TASK-001",
+  "summary": "Describe the planned implementation",
+  "create_files": [],
+  "modify_files": [],
+  "delete_files": [],
+  "tests_expected": [],
+  "risk": "low"
+}
