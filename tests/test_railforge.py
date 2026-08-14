@@ -409,6 +409,20 @@ class GitGateTests(RepoHarnessTestCase):
         self.assertIn("Railforge advisory.", result.stdout)
         self.assertIn("Voce tem certeza?", result.stdout)
 
+    def test_push_check_is_advisory_before_done(self):
+        self.advance_to_implementing()
+        result = self.run_rf("push-check")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("Railforge advisory.", result.stdout)
+        self.assertIn("Expected state: COMMITTED or DONE", result.stdout)
+        self.assertIn("Voce tem certeza?", result.stdout)
+
+    def test_push_warns_but_allows_before_done(self):
+        self.advance_to_implementing()
+        self.run_cmd(["git", "checkout", "-b", "codex/push-advisory"])
+        result = self.run_cmd(["git", "push", "--set-upstream", "origin", "codex/push-advisory"], check=False)
+        self.assertNotIn("BLOCK_PUSH", result.stderr)
+
 
 class UninstallTests(RepoHarnessTestCase):
     def test_uninstall_removes_managed_files_and_hooks(self):

@@ -486,13 +486,20 @@ class Railforge:
 
     def push_check(self) -> str:
         self.integrity_check()
-        state = self.load_state()
-        config = self.load_project()
-        if state["state"] in {"BLOCKED", "IMPLEMENTING", "VALIDATING", "VALIDATION_FAILED", "REVIEWING", "REVIEW_FAILED"}:
-            raise RailforgeError("BLOCK_PUSH", f"push forbidden in state {state['state']}")
-        if config.get("git", {}).get("require_done_before_push", True) and state["state"] not in {"COMMITTED", "DONE"}:
-            raise RailforgeError("BLOCK_PUSH", "push requires COMMITTED or DONE")
-        return "Push allowed."
+        try:
+            self._require_push_ready()
+        except RailforgeError:
+            state = self.load_state()
+            lines = [
+                "Railforge advisory.",
+                f"Current state: {state['state']}",
+                "Expected state: COMMITTED or DONE",
+                "Voce tem certeza?",
+                "Recommended next step:",
+                "./.railforge/bin/rf status",
+            ]
+            return "\n".join(lines)
+        return "Push allowed. Railforge is COMMITTED or DONE."
 
     def audit(self) -> str:
         self.integrity_check()
@@ -765,6 +772,14 @@ class Railforge:
         if not all_tasks_completed(self.load_tasks()):
             raise RailforgeError("BLOCK_COMMIT", "all tasks must be completed")
         self.scope_check()
+
+    def _require_push_ready(self) -> None:
+        state = self.load_state()
+        config = self.load_project()
+        if state["state"] in {"BLOCKED", "IMPLEMENTING", "VALIDATING", "VALIDATION_FAILED", "REVIEWING", "REVIEW_FAILED"}:
+            raise RailforgeError("BLOCK_PUSH", f"push forbidden in state {state['state']}")
+        if config.get("git", {}).get("require_done_before_push", True) and state["state"] not in {"COMMITTED", "DONE"}:
+            raise RailforgeError("BLOCK_PUSH", "push requires COMMITTED or DONE")
 
     def _new_run_id(self) -> str:
         existing = self.load_state().get("run_id")
