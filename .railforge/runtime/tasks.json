@@ -1,4 +1,11 @@
 {
-  "card": null,
-  "tasks": []
+  "card": "CARD-001",
+  "tasks": [
+    {
+      "id": "TASK-001",
+      "title": "Implement quick mode",
+      "status": "completed",
+      "depends_on": []
+    }
+  ]
 }

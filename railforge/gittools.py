@@ -56,6 +56,37 @@ def modified_paths(root: Path) -> set[str]:
     return paths
 
 
+def changed_line_count(root: Path, ignored_prefixes: tuple[str, ...] = ()) -> int:
+    """Count lines changed against HEAD (tracked diffs plus untracked files)."""
+    total = 0
+    diff = run_git(root, "diff", "HEAD", "--numstat", "--no-renames")
+    for raw_line in diff.stdout.splitlines():
+        parts = raw_line.split("\t", 2)
+        if len(parts) != 3 or _is_ignored(parts[2], ignored_prefixes):
+            continue
+        added, deleted, _ = parts
+        if added.isdigit() and deleted.isdigit():
+            total += int(added) + int(deleted)
+
+    untracked = run_git(root, "ls-files", "--others", "--exclude-standard", "-z")
+    for name in untracked.stdout.split("\0"):
+        if not name or _is_ignored(name, ignored_prefixes):
+            continue
+        try:
+            data = (root / name).read_bytes()
+        except OSError:
+            continue
+        if b"\0" in data:
+            continue
+        total += data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
+    return total
+
+
+def _is_ignored(path: str, prefixes: tuple[str, ...]) -> bool:
+    normalized = _strip_quotes(path).replace("\\", "/")
+    return any(normalized.startswith(prefix) for prefix in prefixes)
+
+
 def _strip_quotes(path: str) -> str:
     if len(path) >= 2 and path[0] == '"' and path[-1] == '"':
         return path[1:-1]

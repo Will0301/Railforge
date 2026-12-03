@@ -2,7 +2,7 @@
 
 Harness local, portatil e repo-native para desenvolvimento agêntico controlado por workflow.
 
-![Diagrama do workflow Railforge](./Finup.png)
+![Diagrama do workflow Railforge](./workflow.png)
 
 ## O que e
 
@@ -43,7 +43,7 @@ Em vez de depender de memoria da conversa ou do comportamento esperado da IA, o 
 
 ## Principios
 
-Os principios formais estao em [`.railforge/PRINCIPLES.md`](/Users/willian/Documents/Saturno/FinupAi-Railforge/.railforge/PRINCIPLES.md). Em resumo:
+Os principios formais estao em [`.railforge/PRINCIPLES.md`](./.railforge/PRINCIPLES.md). Em resumo:
 
 - requirements first
 - no state skipping
@@ -118,10 +118,10 @@ No Railforge:
 
 A fonte de verdade fica em:
 
-- [`.railforge/runtime/`](/Users/willian/Documents/Saturno/FinupAi-Railforge/.railforge/runtime)
-- [`.railforge/requirements/`](/Users/willian/Documents/Saturno/FinupAi-Railforge/.railforge/requirements)
-- [`.railforge/cards/`](/Users/willian/Documents/Saturno/FinupAi-Railforge/.railforge/cards)
-- [`.railforge/bids/`](/Users/willian/Documents/Saturno/FinupAi-Railforge/.railforge/bids)
+- [`.railforge/runtime/`](./.railforge/runtime)
+- [`.railforge/requirements/`](./.railforge/requirements)
+- [`.railforge/cards/`](./.railforge/cards)
+- [`.railforge/bids/`](./.railforge/bids)
 
 ## Estrutura do projeto
 
@@ -326,7 +326,46 @@ O hook `pre-commit` chama:
 
 Se o workflow estiver inconsistente, o commit e bloqueado.
 
+## Modo quick
+
+Para mudancas pequenas, o modo quick gasta menos token: requisito, plano e bid viram uma unica etapa. Scope check, validacao, review e autorizacao de commit continuam obrigatorios.
+
+```text
+IDLE -> QUICK_PENDING -> BID_APPROVED -> IMPLEMENTING -> VALIDATING -> REVIEWING -> TASK_COMPLETED -> READY_TO_COMMIT
+```
+
+Passo a passo:
+
+```bash
+./.railforge/bin/rf transition QUICK_PENDING --requirement REQ-001
+# escrever .railforge/requirements/REQ-001.md (so Objective e Acceptance Criteria)
+# escrever .railforge/runtime/bid.json com task TASK-001
+./.railforge/bin/rf quick-approve
+./.railforge/bin/rf transition IMPLEMENTING
+```
+
+O resto do fluxo e igual ao completo (`VALIDATING`, `validate`, `review-check`, `complete-task`).
+
+`rf quick-approve` cria o card `QUICK-<requirement>` e um grafo com uma unica task (`TASK-001`). Ele so aprova se:
+
+- o bid lista no maximo `quick.max_files` arquivos (padrao 10, contando create, modify, delete e tests);
+- nao ha discovery aberta em `.railforge/discoveries/`.
+
+Durante a execucao, `rf scope-check` (e portanto `rf validate` e a transicao para `VALIDATING`) falha com `QUICK_LIMIT_EXCEEDED` se a arvore de trabalho mudar mais que `quick.max_lines` linhas (padrao 500, diffs rastreados mais arquivos novos, ignorando `.railforge/runtime`, `requirements`, `cards`, `bids` e `config`). Se estourar, bloqueie a run e use o fluxo completo.
+
+Os limites ficam em `.railforge/config/project.json`:
+
+```json
+{
+  "quick": { "max_files": 10, "max_lines": 500 }
+}
+```
+
+Sem a chave `quick`, os padroes valem. Valores invalidos falham fechado.
+
 ## Comandos principais
+
+Use `rf --help` para ver os comandos agrupados e `rf help <comando>` (ou `rf <comando> --help`) para detalhes.
 
 - `rf install`
 - `rf init`
@@ -339,6 +378,7 @@ Se o workflow estiver inconsistente, o commit e bloqueado.
 - `rf graph-check`
 - `rf bid-check`
 - `rf bid-approve`
+- `rf quick-approve`
 - `rf scope-check`
 - `rf validate`
 - `rf review-check`
@@ -349,12 +389,13 @@ Se o workflow estiver inconsistente, o commit e bloqueado.
 - `rf audit-check`
 - `rf reset-runtime`
 - `rf repair`
+- `rf help [comando]`
 
 ## Auditoria e integridade
 
 Railforge registra eventos em:
 
-- [`.railforge/runtime/events.jsonl`](/Users/willian/Documents/Saturno/FinupAi-Railforge/.railforge/runtime/events.jsonl)
+- [`.railforge/runtime/events.jsonl`](./.railforge/runtime/events.jsonl)
 
 Cada evento inclui:
 
@@ -385,10 +426,10 @@ Ele nao promete defesa real contra um processo com acesso irrestrito ao filesyst
 
 ## Documentacao complementar
 
-- [AGENTS.md](/Users/willian/Documents/Saturno/FinupAi-Railforge/AGENTS.md)
-- [`.railforge/README.md`](/Users/willian/Documents/Saturno/FinupAi-Railforge/.railforge/README.md)
-- [`.railforge/WORKFLOW.md`](/Users/willian/Documents/Saturno/FinupAi-Railforge/.railforge/WORKFLOW.md)
-- [`.railforge/PRINCIPLES.md`](/Users/willian/Documents/Saturno/FinupAi-Railforge/.railforge/PRINCIPLES.md)
+- [AGENTS.md](./AGENTS.md)
+- [`.railforge/README.md`](./.railforge/README.md)
+- [`.railforge/WORKFLOW.md`](./.railforge/WORKFLOW.md)
+- [`.railforge/PRINCIPLES.md`](./.railforge/PRINCIPLES.md)
 
 ## Resumo
 

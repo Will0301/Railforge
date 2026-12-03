@@ -27,9 +27,15 @@ class RepoHarnessTestCase(unittest.TestCase):
         (self.repo_root / "src").mkdir(exist_ok=True)
         (self.repo_root / "src" / "app.txt").write_text("baseline\n", encoding="utf-8")
 
+        # Start every test from a clean workflow, even if the source repo has an active run.
+        for folder in ("requirements", "cards", "bids", "discoveries"):
+            directory = self.repo_root / ".railforge" / folder
+            if directory.exists():
+                shutil.rmtree(directory)
         self.run_cmd(["git", "init"])
         self.run_cmd(["git", "config", "user.name", "Railforge Test"])
         self.run_cmd(["git", "config", "user.email", "railforge@example.com"])
+        self.run_rf("reset-runtime", "--force")
         self.run_rf("install")
         self.run_cmd(["git", "add", "."])
         self.run_cmd(["git", "commit", "--no-verify", "-m", "baseline"])
@@ -515,3 +521,154 @@ class CorruptionTests(RepoHarnessTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QuickModeTests(RepoHarnessTestCase):
+    def write_quick_requirement(self) -> None:
+        (self.repo_root / ".railforge" / "requirements" / "REQ-001.md").write_text(
+            "# REQ-001\n\n## Objective\n\nTiny change.\n\n## Acceptance Criteria\n\n- It works.\n",
+            encoding="utf-8",
+        )
+
+    def start_quick(self) -> None:
+        self.run_rf("transition", "QUICK_PENDING", "--requirement", "REQ-001")
+        self.write_quick_requirement()
+        self.write_bid()
+
+    def advance_to_quick_implementing(self) -> None:
+        self.start_quick()
+        self.run_rf("quick-approve")
+        self.run_rf("transition", "IMPLEMENTING")
+
+    def set_quick_config(self, quick) -> None:
+        path = self.repo_root / ".railforge" / "config" / "project.json"
+        config = json.loads(path.read_text(encoding="utf-8"))
+        if quick is None:
+            config.pop("quick", None)
+        else:
+            config["quick"] = quick
+        self.write_json(".railforge/config/project.json", config)
+
+    def test_quick_flow_reaches_ready_to_commit(self):
+        self.advance_to_quick_implementing()
+        self.assertIn("QUICK-REQ-001", self.run_rf("status").stdout)
+        (self.repo_root / "src" / "app.txt").write_text("quick\n", encoding="utf-8")
+        self.write_commands(passing=True)
+        self.run_rf("transition", "VALIDATING")
+        self.run_rf("validate")
+        self.write_review("approved")
+        self.run_rf("review-check")
+        self.run_rf("complete-task")
+        self.assertIn("READY_TO_COMMIT", self.run_rf("status").stdout)
+        self.assertIn("Commit allowed", self.run_rf("commit-check").stdout)
+        self.run_rf("audit-check")
+        self.assertIn("QUICK_APPROVED", (self.repo_root / ".railforge" / "runtime" / "events.jsonl").read_text())
+
+    def test_quick_only_starts_from_idle(self):
+        self.advance_to_bidding()
+        result = self.run_rf("transition", "QUICK_PENDING", "--requirement", "REQ-002", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("INVALID_TRANSITION", result.stderr)
+
+    def test_cannot_leave_quick_pending_with_plain_transition(self):
+        self.start_quick()
+        result = self.run_rf("transition", "BID_APPROVED", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("quick-approve", result.stderr)
+
+    def test_quick_approve_requires_quick_pending(self):
+        result = self.run_rf("quick-approve", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("QUICK_INVALID", result.stderr)
+
+    def test_quick_requires_objective_and_acceptance_criteria(self):
+        self.run_rf("transition", "QUICK_PENDING", "--requirement", "REQ-001")
+        (self.repo_root / ".railforge" / "requirements" / "REQ-001.md").write_text("# REQ-001\n\n## Objective\n\nx\n")
+        self.write_bid()
+        result = self.run_rf("quick-approve", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("REQUIREMENT_INVALID", result.stderr)
+
+    def test_quick_rejects_bid_over_file_limit(self):
+        self.start_quick()
+        self.write_bid(extra_modify_files=[f"src/extra{i}.txt" for i in range(10)])
+        result = self.run_rf("quick-approve", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("QUICK_LIMIT_EXCEEDED", result.stderr)
+
+    def test_quick_accepts_bid_at_file_limit(self):
+        self.start_quick()
+        self.write_bid(extra_modify_files=[f"src/extra{i}.txt" for i in range(9)])
+        self.run_rf("quick-approve")
+
+    def test_quick_rejects_open_discovery(self):
+        self.start_quick()
+        (self.repo_root / ".railforge" / "discoveries").mkdir(exist_ok=True)
+        (self.repo_root / ".railforge" / "discoveries" / "DISC-001.md").write_text("# DISC-001\n")
+        result = self.run_rf("quick-approve", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("QUICK_INVALID", result.stderr)
+
+    def test_quick_blocks_when_line_limit_exceeded(self):
+        self.set_quick_config({"max_files": 10, "max_lines": 5})
+        self.advance_to_quick_implementing()
+        (self.repo_root / "src" / "app.txt").write_text("line\n" * 20, encoding="utf-8")
+        result = self.run_rf("transition", "VALIDATING", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("QUICK_LIMIT_EXCEEDED", result.stderr)
+        self.assertIn("QUICK_LIMIT_EXCEEDED", (self.repo_root / ".railforge" / "runtime" / "events.jsonl").read_text())
+
+    def test_quick_counts_untracked_files_in_line_limit(self):
+        self.set_quick_config({"max_files": 10, "max_lines": 5})
+        self.start_quick()
+        self.write_bid(extra_modify_files=["src/new.txt"])
+        self.run_rf("quick-approve")
+        self.run_rf("transition", "IMPLEMENTING")
+        (self.repo_root / "src" / "new.txt").write_text("line\n" * 20, encoding="utf-8")
+        result = self.run_rf("scope-check", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("QUICK_LIMIT_EXCEEDED", result.stderr)
+
+    def test_quick_allows_changes_within_line_limit(self):
+        self.set_quick_config({"max_files": 10, "max_lines": 5})
+        self.advance_to_quick_implementing()
+        (self.repo_root / "src" / "app.txt").write_text("a\nb\n", encoding="utf-8")
+        self.run_rf("transition", "VALIDATING")
+
+    def test_full_flow_has_no_line_limit(self):
+        self.set_quick_config({"max_files": 10, "max_lines": 5})
+        self.advance_to_implementing()
+        (self.repo_root / "src" / "app.txt").write_text("line\n" * 50, encoding="utf-8")
+        self.run_rf("transition", "VALIDATING")
+
+    def test_missing_quick_config_uses_defaults(self):
+        self.set_quick_config(None)
+        self.advance_to_quick_implementing()
+        self.run_rf("scope-check")
+
+    def test_invalid_quick_config_fails_closed(self):
+        self.set_quick_config({"max_files": 0, "max_lines": 500})
+        self.start_quick()
+        result = self.run_rf("quick-approve", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("quick.max_files", result.stderr)
+
+
+class HelpTests(RepoHarnessTestCase):
+    def test_overview_groups_commands_with_summaries(self):
+        for args in (("--help",), ("help",)):
+            output = self.run_rf(*args).stdout
+            self.assertIn("usage: rf <command> [<args>]", output)
+            self.assertIn("move through the quick flow", output)
+            self.assertRegex(output, r"quick-approve\s+Approve a quick run")
+
+    def test_help_for_a_command(self):
+        output = self.run_rf("help", "quick-approve").stdout
+        self.assertIn("quick.max_files", output)
+        self.assertIn("quick.max_lines", output)
+
+    def test_help_for_unknown_command_fails(self):
+        result = self.run_rf("help", "nope", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Unknown command", result.stderr)
+

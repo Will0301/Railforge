@@ -11,40 +11,133 @@ from .repo import find_repo_root
 from .workflow import Railforge
 
 
+COMMAND_GROUPS = (
+    (
+        "set up a repository",
+        (
+            ("install", "Create the Railforge layout and configure git hooks"),
+            ("init", "Create the Railforge layout without touching git config"),
+            ("uninstall", "Remove Railforge managed files and hooks"),
+            ("doctor", "Check that the installation is healthy"),
+            ("repair", "Suggest fixes for a broken installation"),
+        ),
+    ),
+    (
+        "inspect the workflow",
+        (
+            ("status", "Show the current state, task, bid and allowed next states"),
+            ("next", "Show the next eligible task"),
+            ("audit", "List the recorded workflow events"),
+            ("audit-check", "Verify the audit log hash chain"),
+        ),
+    ),
+    (
+        "move through the full flow",
+        (
+            ("transition", "Move to the next state: transition <STATE> [--requirement ID] [--card ID]"),
+            ("requirement-check", "Validate the active requirement document"),
+            ("graph-check", "Validate the task graph"),
+            ("bid-check", "Validate the bid for the current task"),
+            ("bid-approve", "Approve the bid and move to BID_APPROVED"),
+        ),
+    ),
+    (
+        "move through the quick flow (small changes)",
+        (
+            (
+                "quick-approve",
+                "Approve a quick run: needs a compact requirement and a bid within "
+                "quick.max_files; quick.max_lines is enforced by scope-check",
+            ),
+        ),
+    ),
+    (
+        "implement and verify",
+        (
+            ("scope-check", "Fail if files outside the bid changed (and quick limits in a quick run)"),
+            ("validate", "Run scope check and the configured quality gates"),
+            ("review-check", "Validate review.json and apply its decision"),
+            ("complete-task", "Close the task; READY_TO_COMMIT when none is left"),
+        ),
+    ),
+    (
+        "git gates",
+        (
+            ("commit-check", "Tell whether a commit is allowed (READY_TO_COMMIT)"),
+            ("push-check", "Tell whether a push is allowed (COMMITTED or DONE)"),
+        ),
+    ),
+    (
+        "recover",
+        (("reset-runtime", "Reset runtime state to IDLE (requires --force)"),),
+    ),
+    ("get help", (("help", "Show help for a command: help [<command>]"),)),
+)
+
+SUMMARIES = {name: summary for _, commands in COMMAND_GROUPS for name, summary in commands}
+
+
+def _overview() -> str:
+    lines = ["usage: rf <command> [<args>]", "", "Railforge: workflow-controlled development inside your repository.", ""]
+    for title, commands in COMMAND_GROUPS:
+        lines.append(f"{title}")
+        for name, summary in commands:
+            lines.append(f"   {name:<20}{summary}")
+        lines.append("")
+    lines.append("See 'rf help <command>' to read about a specific command.")
+    return "\n".join(lines)
+
+
+class _RailforgeParser(argparse.ArgumentParser):
+    def format_help(self) -> str:
+        if self.prog == "rf":
+            return _overview() + "\n"
+        return super().format_help()
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="rf")
-    subparsers = parser.add_subparsers(dest="command", required=True)
+    parser = _RailforgeParser(prog="rf", add_help=True)
+    subparsers = parser.add_subparsers(dest="command", required=True, metavar="<command>", parser_class=argparse.ArgumentParser)
 
-    subparsers.add_parser("install")
-    subparsers.add_parser("uninstall")
-    subparsers.add_parser("init")
-    subparsers.add_parser("status")
-    subparsers.add_parser("doctor")
+    def add(name: str) -> argparse.ArgumentParser:
+        return subparsers.add_parser(name, help=SUMMARIES[name], description=SUMMARIES[name])
 
-    next_parser = subparsers.add_parser("next")
-    next_parser.add_argument("--json", action="store_true", dest="as_json")
+    for name in (
+        "install",
+        "uninstall",
+        "init",
+        "status",
+        "doctor",
+        "requirement-check",
+        "graph-check",
+        "bid-check",
+        "bid-approve",
+        "quick-approve",
+        "scope-check",
+        "validate",
+        "review-check",
+        "complete-task",
+        "commit-check",
+        "push-check",
+        "audit",
+        "audit-check",
+        "repair",
+    ):
+        add(name)
 
-    transition = subparsers.add_parser("transition")
-    transition.add_argument("target")
-    transition.add_argument("--requirement")
-    transition.add_argument("--card")
+    next_parser = add("next")
+    next_parser.add_argument("--json", action="store_true", dest="as_json", help="print the task as JSON")
 
-    subparsers.add_parser("requirement-check")
-    subparsers.add_parser("graph-check")
-    subparsers.add_parser("bid-check")
-    subparsers.add_parser("bid-approve")
-    subparsers.add_parser("scope-check")
-    subparsers.add_parser("validate")
-    subparsers.add_parser("review-check")
-    subparsers.add_parser("complete-task")
-    subparsers.add_parser("commit-check")
-    subparsers.add_parser("push-check")
-    subparsers.add_parser("audit")
-    subparsers.add_parser("audit-check")
-    subparsers.add_parser("repair")
+    transition = add("transition")
+    transition.add_argument("target", help="target state, for example REQUIREMENTS_PENDING")
+    transition.add_argument("--requirement", help="requirement id, needed when leaving IDLE")
+    transition.add_argument("--card", help="card id, needed when entering PLANNING or PLAN_READY")
 
-    reset = subparsers.add_parser("reset-runtime")
-    reset.add_argument("--force", action="store_true")
+    reset = add("reset-runtime")
+    reset.add_argument("--force", action="store_true", help="confirm the reset")
+
+    help_parser = add("help")
+    help_parser.add_argument("topic", nargs="?", help="command to describe")
     return parser
 
 
@@ -64,7 +157,14 @@ def main(argv: list[str] | None = None) -> int:
 def _dispatch(railforge: Railforge, args: argparse.Namespace) -> int:
     command = args.command
 
-    if command == "install":
+    if command == "help":
+        parser = build_parser()
+        if args.topic and args.topic != "help":
+            if args.topic not in SUMMARIES:
+                raise RailforgeError("CLI_ERROR", f"Unknown command: {args.topic}")
+            parser.parse_args([args.topic, "--help"])
+        print(_overview())
+    elif command == "install":
         print(railforge.install())
     elif command == "uninstall":
         print(railforge.uninstall())
@@ -90,6 +190,8 @@ def _dispatch(railforge: Railforge, args: argparse.Namespace) -> int:
         print(railforge.bid_check())
     elif command == "bid-approve":
         print(railforge.bid_approve())
+    elif command == "quick-approve":
+        print(railforge.quick_approve())
     elif command == "scope-check":
         print(railforge.scope_check())
     elif command == "validate":

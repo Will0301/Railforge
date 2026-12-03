@@ -7,5 +7,9 @@
   },
   "git": {
     "require_done_before_push": true
+  },
+  "quick": {
+    "max_files": 10,
+    "max_lines": 500
   }
 }

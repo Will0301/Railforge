@@ -1,5 +1,11 @@
 {
-  "task": null,
-  "passed": false,
-  "checks": {}
+  "task": "TASK-001",
+  "passed": true,
+  "checks": {
+    "scope": "passed",
+    "build": "skipped",
+    "lint": "skipped",
+    "unit_test": "skipped",
+    "integration_test": "skipped"
+  }
 }

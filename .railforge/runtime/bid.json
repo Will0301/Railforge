@@ -1,9 +1,20 @@
 {
-  "task": null,
-  "summary": "",
-  "create_files": [],
-  "modify_files": [],
+  "task": "TASK-001",
+  "summary": "Add quick mode: QUICK_PENDING state, rf quick-approve, configurable limits (10 files, 500 lines) enforced in scope-check, docs and tests.",
+  "create_files": [
+    ".railforge/rules/quick.md"
+  ],
+  "modify_files": [
+    "railforge/constants.py",
+    "railforge/workflow.py",
+    "railforge/cli.py",
+    "railforge/gittools.py",
+    ".railforge/WORKFLOW.md",
+    "README.md"
+  ],
   "delete_files": [],
-  "tests_expected": [],
-  "risk": "low"
+  "tests_expected": [
+    "tests/test_railforge.py"
+  ],
+  "risk": "medium"
 }

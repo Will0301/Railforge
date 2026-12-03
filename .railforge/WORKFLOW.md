@@ -26,6 +26,14 @@ Railforge state is stored in repository artifacts.
 14. `COMMITTED`
 15. `DONE`
 
+## Quick flow
+
+Small changes may use `QUICK_PENDING` instead of states 2 to 8:
+
+`IDLE` -> `QUICK_PENDING` -> (`rf quick-approve`) -> `BID_APPROVED`, then the
+canonical flow continues from `IMPLEMENTING`. Limits come from
+`quick` in `config/project.json` (default 10 files, 500 lines).
+
 Failure states:
 
 - `BLOCKED`

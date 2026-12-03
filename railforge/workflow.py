@@ -17,13 +17,19 @@ from .constants import (
     ACTIVE_TASK_STATES,
     BID_REQUIRED_STATES,
     CARD_STATES,
+    FULL_REQUIREMENT_HEADERS,
+    IGNORED_SCOPE_PREFIXES,
+    QUICK_CARD_PREFIX,
+    QUICK_DEFAULTS,
+    QUICK_REQUIREMENT_HEADERS,
+    QUICK_TASK_ID,
     REQUIREMENT_STATES,
     REVIEW_DECISIONS,
     STATES,
     TRANSITIONS,
 )
 from .errors import RailforgeError
-from .gittools import current_hooks_path, is_git_repo, modified_paths, run_git
+from .gittools import changed_line_count, current_hooks_path, is_git_repo, modified_paths, run_git
 from .io import load_json, write_json_atomic, write_text_atomic
 from .lock import runtime_lock
 from .tasks import all_tasks_completed, get_task, mark_task_completed, select_next_task, validate_task_graph
@@ -58,6 +64,7 @@ DEFAULT_PROJECT = {
     "version": 1,
     "scope": {"always_allowed": [".railforge/discoveries/"]},
     "git": {"require_done_before_push": True},
+    "quick": dict(QUICK_DEFAULTS),
 }
 DEFAULT_WORKFLOW = {"version": 1, "name": "railforge-mvp", "single_active_task": True, "fail_closed": True}
 DEFAULT_COMMANDS = {"build": [], "lint": [], "unit_test": [], "integration_test": []}
@@ -273,6 +280,8 @@ class Railforge:
         commands_ok = self._safe_check(self._validate_commands_config)
         checks.append(("commands config", commands_ok))
 
+        checks.append(("quick limits", self._safe_check(self._quick_limits)))
+
         audit_ok = self._safe_check(self.audit_check)
         checks.append(("audit chain", audit_ok))
 
@@ -313,7 +322,8 @@ class Railforge:
         if not path.exists():
             raise RailforgeError("REQUIREMENT_INVALID", f"Missing requirement file: {path}")
         content = path.read_text(encoding="utf-8")
-        for header in ("## Objective", "## Acceptance Criteria", "## Constraints", "## Non-goals"):
+        headers = QUICK_REQUIREMENT_HEADERS if state["state"] == "QUICK_PENDING" else FULL_REQUIREMENT_HEADERS
+        for header in headers:
             if header not in content:
                 raise RailforgeError("REQUIREMENT_INVALID", f"Missing requirement section: {header}")
         return f"Requirement {requirement_id} is valid."
@@ -346,6 +356,51 @@ class Railforge:
             self._append_event("BID_APPROVED", task=state["current_task"], files=allowed)
         return "Bid approved."
 
+    def quick_approve(self) -> str:
+        with runtime_lock(self.lock_path):
+            self.integrity_check()
+            state = self.load_state()
+            if state["state"] != "QUICK_PENDING":
+                raise RailforgeError("QUICK_INVALID", "Quick approval requires QUICK_PENDING")
+            self.requirement_check()
+
+            open_discoveries = sorted(
+                path.name for path in self.paths.discoveries.iterdir() if path.is_file() and path.name != ".gitkeep"
+            )
+            if open_discoveries:
+                raise RailforgeError(
+                    "QUICK_INVALID",
+                    "Quick mode requires no open discoveries; use the full flow: " + ", ".join(open_discoveries),
+                )
+
+            limits = self._quick_limits()
+            allowed = validate_bid(self.load_bid(), QUICK_TASK_ID)
+            if len(allowed) > limits["max_files"]:
+                raise RailforgeError(
+                    "QUICK_LIMIT_EXCEEDED",
+                    f"Bid lists {len(allowed)} files; quick mode allows {limits['max_files']}. Use the full flow.",
+                )
+
+            requirement = state["requirement"]
+            card_id = f"{QUICK_CARD_PREFIX}{requirement}"
+            write_text_atomic(
+                self.paths.cards / f"{card_id}.md",
+                f"# {card_id}\n\n## Requirements\n\n{requirement}\n\n## Objective\n\nQuick run for {requirement}.\n\n"
+                "## Definition of Done\n\n- Requirement satisfied\n- Validation passed\n- Review approved\n\n"
+                "## Risks\n\n- Bounded by quick limits.\n\n## Dependencies\n\nNone.\n",
+            )
+            write_json_atomic(
+                self.tasks_path,
+                {
+                    "card": card_id,
+                    "tasks": [{"id": QUICK_TASK_ID, "title": f"Quick {requirement}", "status": "pending", "depends_on": []}],
+                },
+            )
+            self._write_state({**state, "card": card_id, "current_task": QUICK_TASK_ID, "state": "BID_APPROVED"})
+            self._append_event("STATE_TRANSITION", from_state="QUICK_PENDING", to="BID_APPROVED", task=QUICK_TASK_ID)
+            self._append_event("QUICK_APPROVED", task=QUICK_TASK_ID, files=allowed)
+        return "Quick run approved."
+
     def scope_check(self) -> str:
         self.integrity_check()
         state = self.load_state()
@@ -363,6 +418,15 @@ class Railforge:
         if violations:
             self._append_event("SCOPE_VIOLATION", task=state["current_task"], files=violations)
             raise RailforgeError("SCOPE_VIOLATION", ", ".join(violations))
+        if self._is_quick(state):
+            max_lines = self._quick_limits()["max_lines"]
+            changed = changed_line_count(self.paths.root, IGNORED_SCOPE_PREFIXES)
+            if changed > max_lines:
+                self._append_event("QUICK_LIMIT_EXCEEDED", task=state["current_task"], lines=changed, max_lines=max_lines)
+                raise RailforgeError(
+                    "QUICK_LIMIT_EXCEEDED",
+                    f"{changed} lines changed; quick mode allows {max_lines}. Block this run and use the full flow.",
+                )
         return "Scope check passed."
 
     def validate(self) -> str:
@@ -543,7 +607,7 @@ class Railforge:
             self._run_transition_guard(state, target, requirement=requirement, card=card)
 
             updated = dict(state)
-            if current == "IDLE" and target == "REQUIREMENTS_PENDING":
+            if current == "IDLE" and target in {"REQUIREMENTS_PENDING", "QUICK_PENDING"}:
                 if not requirement:
                     raise RailforgeError("INVALID_TRANSITION", "Starting requirements requires --requirement")
                 updated["requirement"] = requirement
@@ -647,7 +711,9 @@ class Railforge:
 
     def _run_transition_guard(self, state: dict, target: str, *, requirement: str | None, card: str | None) -> None:
         current = state["state"]
-        if current == "IDLE" and target == "REQUIREMENTS_PENDING":
+        if current == "QUICK_PENDING" and target == "BID_APPROVED":
+            raise RailforgeError("INVALID_TRANSITION", "Use `rf quick-approve` to leave QUICK_PENDING")
+        if current == "IDLE" and target in {"REQUIREMENTS_PENDING", "QUICK_PENDING"}:
             if not requirement:
                 raise RailforgeError("INVALID_TRANSITION", "Requirement id is required")
             return
@@ -733,6 +799,21 @@ class Railforge:
             return validate_bid(bid, bid["task"])
         except RailforgeError:
             return []
+
+    def _is_quick(self, state: dict) -> bool:
+        return bool(state["card"] and state["card"].startswith(QUICK_CARD_PREFIX))
+
+    def _quick_limits(self) -> dict:
+        config = self.load_project().get("quick", {})
+        if not isinstance(config, dict):
+            raise RailforgeError("STATE_CORRUPTED", "project.json quick must be an object")
+        limits = {}
+        for key, default in QUICK_DEFAULTS.items():
+            value = config.get(key, default)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise RailforgeError("STATE_CORRUPTED", f"quick.{key} must be a positive integer")
+            limits[key] = value
+        return limits
 
     def _bid_matches_state(self, state: dict, bid: dict) -> bool:
         return bool(state["current_task"] and bid.get("task") == state["current_task"])
